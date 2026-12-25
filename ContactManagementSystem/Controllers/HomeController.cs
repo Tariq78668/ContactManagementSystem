@@ -1,101 +1,144 @@
-﻿using ContactManagementSystem.Models;
-using Newtonsoft.Json;
-using System;
-using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Web.Mvc;
+using ContactManagementSystem.Models;
 
 namespace ContactManagementSystem.Controllers
 {
+    [Authorize]
     public class HomeController : Controller
     {
-        CMSEntities cmsEntities = new CMSEntities();
+        private readonly CMSEntities _db = new CMSEntities();
 
-        [Authorize]
+        [HttpGet]
         public ActionResult Index()
         {
-            List<tblDepartment> DeptList = cmsEntities.tblDepartments.ToList();
-            ViewBag.ListOfDepartment = new SelectList(DeptList, "DepartmentID", "DepartmentName");
+            var departments = _db.tblDepartments.OrderBy(d => d.DepartmentName).ToList();
+            ViewBag.ListOfDepartment = new SelectList(departments, "DepartmentID", "DepartmentName");
             return View();
         }
 
+        [HttpGet]
         public JsonResult GetEmployeeList()
         {
-
-            List<EmployeeViewModel> StuList = cmsEntities.tblEmployees.Where(x => x.IsDeleted == false).Select(x => new EmployeeViewModel
-            {
-                EmpID = x.EmpID,
-                EmpName = x.EmpName,
-                EmpAddress = x.EmpAddress,
-                EmpContact = x.EmpContact,
-                EmpImage = x.EmpImage,
-                DepartmentName = x.tblDepartment.DepartmentName
-            }).ToList();
-
-            return Json(StuList, JsonRequestBehavior.AllowGet);
+            var result = Json(ActiveEmployees().OrderBy(e => e.EmpID).ToList(), JsonRequestBehavior.AllowGet);
+            result.MaxJsonLength = int.MaxValue; // the pictures quickly pass the default of 4 MB
+            return result;
         }
 
-        public JsonResult GetEmployeeById(int EmployeeId)
+        [HttpGet]
+        public ActionResult GetEmployeeById(int employeeId)
         {
-            tblEmployee model = cmsEntities.tblEmployees.Where(x => x.EmpID == EmployeeId).SingleOrDefault();
-            string value = string.Empty;
-            value = JsonConvert.SerializeObject(model, Formatting.Indented, new JsonSerializerSettings
+            var employee = ActiveEmployees().SingleOrDefault(e => e.EmpID == employeeId);
+            if (employee == null)
             {
-                ReferenceLoopHandling = ReferenceLoopHandling.Ignore
-            });
-            return Json(value, JsonRequestBehavior.AllowGet);
+                return Error(HttpStatusCode.NotFound, "This employee no longer exists.");
+            }
+
+            var result = Json(employee, JsonRequestBehavior.AllowGet);
+            result.MaxJsonLength = int.MaxValue;
+            return result;
         }
 
-        public JsonResult SaveDataInDatabase(EmployeeViewModel model)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public ActionResult SaveDataInDatabase(EmployeeViewModel model)
         {
-            var result = false;
-            try
+            if (!ModelState.IsValid)
             {
-                if (model.EmpID > 0)
+                var messages = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage);
+                return Error(HttpStatusCode.BadRequest, string.Join(" ", messages));
+            }
+
+            if (!_db.tblDepartments.Any(d => d.DepartmentID == model.DepartmentID))
+            {
+                return Error(HttpStatusCode.BadRequest, "This department no longer exists.");
+            }
+
+            tblEmployee employee;
+            if (model.EmpID > 0)
+            {
+                employee = FindActive(model.EmpID);
+                if (employee == null)
                 {
-                    tblEmployee Stu = cmsEntities.tblEmployees.SingleOrDefault(x => x.IsDeleted == false && x.EmpID == model.EmpID);
-                    Stu.EmpName = model.EmpName;
-                    Stu.EmpAddress = model.EmpAddress;
-                    Stu.EmpContact = model.EmpContact;
-                    Stu.EmpImage = model.EmpImage.Replace(" ","+");
-                    Stu.DepartmentID = model.DepartmentID;
-                    cmsEntities.SaveChanges();
-                    result = true;
-                }
-                else
-                {
-                    tblEmployee Stu = new tblEmployee();
-                    Stu.EmpName = model.EmpName;
-                    Stu.EmpAddress = model.EmpAddress;
-                    Stu.EmpContact = model.EmpContact;
-                    Stu.EmpImage = model.EmpImage.Replace(" ", "+"); ;
-                    Stu.DepartmentID = model.DepartmentID;
-                    Stu.IsDeleted = false;
-                    cmsEntities.tblEmployees.Add(Stu);
-                    cmsEntities.SaveChanges();
-                    result = true;
+                    return Error(HttpStatusCode.NotFound, "This employee no longer exists.");
                 }
             }
-            catch (Exception ex)
+            else
             {
-                throw ex;
+                employee = new tblEmployee { IsDeleted = false };
+                _db.tblEmployees.Add(employee);
             }
 
-            return Json(result, JsonRequestBehavior.AllowGet);
+            employee.EmpName = model.EmpName;
+            employee.EmpAddress = model.EmpAddress;
+            employee.EmpContact = model.EmpContact;
+            employee.DepartmentID = model.DepartmentID.Value;
+
+            // No new picture means the current one stays.
+            if (!string.IsNullOrEmpty(model.EmpImage))
+            {
+                employee.EmpImage = model.EmpImage;
+            }
+
+            _db.SaveChanges();
+
+            return Json(true);
         }
-        public JsonResult DeleteStudentRecord(int EmployeeId)
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public ActionResult DeleteEmployeeRecord(int employeeId)
         {
-            bool result = false;
-            tblEmployee Stu = cmsEntities.tblEmployees.SingleOrDefault(x => x.IsDeleted == false && x.EmpID == EmployeeId);
-            if (Stu != null)
+            var employee = FindActive(employeeId);
+            if (employee == null)
             {
-                Stu.IsDeleted = true;
-                cmsEntities.SaveChanges();
-                result = true;
+                return Error(HttpStatusCode.NotFound, "This employee no longer exists.");
             }
 
-            return Json(result, JsonRequestBehavior.AllowGet);
+            // Employees are only marked as deleted, so the record can be brought back.
+            employee.IsDeleted = true;
+            _db.SaveChanges();
+
+            return Json(true);
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _db.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private tblEmployee FindActive(int employeeId)
+        {
+            return _db.tblEmployees.SingleOrDefault(e => e.IsDeleted == false && e.EmpID == employeeId);
+        }
+
+        private IQueryable<EmployeeViewModel> ActiveEmployees()
+        {
+            return _db.tblEmployees
+                .Where(e => e.IsDeleted == false)
+                .Select(e => new EmployeeViewModel
+                {
+                    EmpID = e.EmpID,
+                    EmpName = e.EmpName,
+                    EmpAddress = e.EmpAddress,
+                    EmpContact = e.EmpContact,
+                    EmpImage = e.EmpImage,
+                    DepartmentID = e.DepartmentID,
+                    DepartmentName = e.tblDepartment.DepartmentName
+                });
+        }
+
+        private JsonResult Error(HttpStatusCode status, string message)
+        {
+            Response.StatusCode = (int)status;
+            Response.TrySkipIisCustomErrors = true;
+            return Json(new { message }, JsonRequestBehavior.AllowGet);
+        }
     }
 }

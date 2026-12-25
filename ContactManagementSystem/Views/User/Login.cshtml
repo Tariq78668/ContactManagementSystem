@@ -13,11 +13,6 @@
         <hr />
         @Html.ValidationSummary(true, "", new { @class = "text-danger" })
 
-        @if (ViewBag.Message != "")
-        {
-            <div class="text-danger">*@ViewBag.Message</div>
-        }
-
         <div class="form-group">
             @Html.LabelFor(model => model.EmailID, htmlAttributes: new { @class = "control-label col-md-2" })
             <div class="col-md-10">

@@ -1,18 +1,18 @@
-﻿@{
+@{
     ViewBag.Title = "Verify Account";
 }
 
-<h2>Account Activated</h2>
-
-@if (ViewBag.Status != null && Convert.ToBoolean(ViewBag.Status))
+@if (ViewBag.Verified)
 {
+    <h2>Account Activated</h2>
     <div class="alert alert-success">
-        <strong>Success!</strong> Your account has been activated successfully. Click here to @Html.ActionLink("Login", "Login", "User")
+        <strong>Success!</strong> Your account has been activated. You can now @Html.ActionLink("log in", "Login", "User").
     </div>
 }
 else
 {
+    <h2>Account Not Activated</h2>
     <div class="alert alert-danger">
-        <strong>Error!</strong> @ViewBag.Message
+        <strong>Error!</strong> This link is not valid. Please check that you opened the whole link from the email.
     </div>
 }
