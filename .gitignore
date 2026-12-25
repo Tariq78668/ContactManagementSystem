@@ -338,3 +338,6 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+# Mail login and locally saved emails
+AppSecrets.config
+**/App_Data/Mail/

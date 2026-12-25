@@ -1,16 +1,22 @@
-﻿using ContactManagementSystem.Models;
 using System;
+using System.Diagnostics;
 using System.Linq;
-using System.Net;
 using System.Net.Mail;
 using System.Web;
 using System.Web.Mvc;
 using System.Web.Security;
+using ContactManagementSystem.Models;
+using ContactManagementSystem.Services;
 
 namespace ContactManagementSystem.Controllers
 {
     public class UserController : Controller
     {
+        private const int SessionMinutes = 20;
+        private const int RememberMeMinutes = 525600; // one year
+
+        private readonly CMSEntities _db = new CMSEntities();
+        private readonly AccountMailer _mailer = new AccountMailer();
 
         [HttpGet]
         public ActionResult Registration()
@@ -20,74 +26,64 @@ namespace ContactManagementSystem.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public ActionResult Registration([Bind(Exclude = "IsEmailVerified,ActivationCode")] User user)
+        public ActionResult Registration([Bind(Include = "FirstName,LastName,EmailID,Password,ConfirmPassword")] User user)
         {
-            bool Status = false;
-            string message = "";
-
-            if (ModelState.IsValid)
+            if (!ModelState.IsValid)
             {
-
-                
-                var isExist = IsEmailExist(user.EmailID);
-                if (isExist)
-                {
-                    ModelState.AddModelError("EmailExist", "Email already exist");
-                    return View(user);
-                }               
-                user.ActivationCode = Guid.NewGuid();
-                user.Password = Crypto.Hash(user.Password);
-                user.ConfirmPassword = Crypto.Hash(user.ConfirmPassword);               
-                user.IsEmailVerified = false;
-
-                using (CMSEntities dc = new CMSEntities())
-                {
-                    dc.Users.Add(user);
-                    dc.SaveChanges();
-
-
-                    SendVerificationLinkEmail(user.EmailID, user.ActivationCode.ToString());
-                    message = "Registration successfully done. Account activation link " +
-                        " has been sent to your email id:" + user.EmailID;
-                    Status = true;
-                }
-
-            }
-            else
-            {
-                message = "Invalid Request";
+                return View(user);
             }
 
-            ViewBag.Message = message;
-            ViewBag.Status = Status;
-            return View(user);
+            if (_db.Users.Any(u => u.EmailID == user.EmailID))
+            {
+                ModelState.AddModelError("EmailID", "This email address already has an account.");
+                return View(user);
+            }
+
+            user.Password = Crypto.HashPassword(user.Password);
+            user.ConfirmPassword = user.Password; // the model compares the two again when it is saved
+            user.ActivationCode = Guid.NewGuid();
+            user.IsEmailVerified = false;
+            _db.Users.Add(user);
+            _db.SaveChanges();
+
+            try
+            {
+                var link = Url.Action("VerifyAccount", "User", new { id = user.ActivationCode }, Request.Url.Scheme);
+                _mailer.SendVerificationLink(user.EmailID, link);
+            }
+            catch (SmtpException exception)
+            {
+                Trace.TraceError("The verification email could not be sent: {0}", exception);
+
+                // Without the email the account can never be used, and the address would stay taken.
+                _db.Users.Remove(user);
+                _db.SaveChanges();
+
+                ModelState.AddModelError("", "The verification email could not be sent. Please try again later.");
+                return View(user);
+            }
+
+            ViewBag.RegisteredEmail = user.EmailID;
+            return View();
         }
-
 
         [HttpGet]
         public ActionResult VerifyAccount(string id)
         {
-            bool Status = false;
-            using (CMSEntities dc = new CMSEntities())
-            {
-                dc.Configuration.ValidateOnSaveEnabled = false;
+            Guid activationCode;
+            var user = Guid.TryParse(id, out activationCode)
+                ? _db.Users.FirstOrDefault(u => u.ActivationCode == activationCode)
+                : null;
 
-                var v = dc.Users.Where(a => a.ActivationCode == new Guid(id)).FirstOrDefault();
-                if (v != null)
-                {
-                    v.IsEmailVerified = true;
-                    dc.SaveChanges();
-                    Status = true;
-                }
-                else
-                {
-                    ViewBag.Message = "Invalid Request";
-                }
+            if (user != null && !user.IsEmailVerified)
+            {
+                user.IsEmailVerified = true;
+                SaveWithoutPasswordCheck();
             }
-            ViewBag.Status = Status;
+
+            ViewBag.Verified = user != null;
             return View();
         }
-
 
         [HttpGet]
         public ActionResult Login()
@@ -95,112 +91,83 @@ namespace ContactManagementSystem.Controllers
             return View();
         }
 
-
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public ActionResult Login(UserLogin login, string ReturnUrl = "")
+        public ActionResult Login(UserLogin login, string returnUrl = "")
         {
-            string message = "";
-            using (CMSEntities dc = new CMSEntities())
+            if (!ModelState.IsValid)
             {
-                var v = dc.Users.Where(a => a.EmailID == login.EmailID).FirstOrDefault();
-                if (v != null)
-                {
-                    if (!v.IsEmailVerified)
-                    {
-                        ViewBag.Message = "Please verify your email first";
-                        return View();
-                    }
-
-                    if (string.Compare(Crypto.Hash(login.Password), v.Password) == 0)
-                    {
-                        int timeout = login.RememberMe ? 525600 : 20; 
-                        var ticket = new FormsAuthenticationTicket(login.EmailID, login.RememberMe, timeout);
-                        string encrypted = FormsAuthentication.Encrypt(ticket);
-                        var cookie = new HttpCookie(FormsAuthentication.FormsCookieName, encrypted);
-                        cookie.Expires = DateTime.Now.AddMinutes(timeout);
-                        cookie.HttpOnly = true;
-                        Response.Cookies.Add(cookie);
-
-
-                        if (Url.IsLocalUrl(ReturnUrl))
-                        {
-                            return Redirect(ReturnUrl);
-                        }
-                        else
-                        {
-                            return RedirectToAction("Index", "Home");
-                        }
-                    }
-                    else
-                    {
-                        message = "Invalid credential provided";
-                    }
-                }
-                else
-                {
-                    message = "Invalid credential provided";
-                }
+                return View(login);
             }
-            ViewBag.Message = message;
-            return View();
-        }
 
+            var user = _db.Users.FirstOrDefault(u => u.EmailID == login.EmailID);
+            if (user == null || !Crypto.VerifyPassword(login.Password, user.Password))
+            {
+                ModelState.AddModelError("", "The email address or password is not correct.");
+                return View(login);
+            }
+
+            // Checked after the password, so a stranger cannot find out which addresses have an account.
+            if (!user.IsEmailVerified)
+            {
+                ModelState.AddModelError("", "Please verify your email address first.");
+                return View(login);
+            }
+
+            if (Crypto.NeedsUpgrade(user.Password))
+            {
+                user.Password = Crypto.HashPassword(login.Password);
+                SaveWithoutPasswordCheck();
+            }
+
+            SignIn(user.EmailID, login.RememberMe);
+
+            return Url.IsLocalUrl(returnUrl) ? (ActionResult)Redirect(returnUrl) : RedirectToAction("Index", "Home");
+        }
 
         [Authorize]
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public ActionResult Logout()
         {
             FormsAuthentication.SignOut();
-            return RedirectToAction("Login", "User");
+            return RedirectToAction("Login");
         }
 
-
-        [NonAction]
-        public bool IsEmailExist(string emailID)
+        protected override void Dispose(bool disposing)
         {
-            using (CMSEntities dc = new CMSEntities())
+            if (disposing)
             {
-                var v = dc.Users.Where(a => a.EmailID == emailID).FirstOrDefault();
-                return v != null;
+                _db.Dispose();
             }
+
+            base.Dispose(disposing);
         }
 
-        [NonAction]
-        public void SendVerificationLinkEmail(string emailID, string activationCode)
+        private void SignIn(string email, bool rememberMe)
         {
-            var verifyUrl = "/User/VerifyAccount/" + activationCode;
-            var link = Request.Url.AbsoluteUri.Replace(Request.Url.PathAndQuery, verifyUrl);
-
-            var fromEmail = new MailAddress("deltashoppe1@gmail.com", "Delta Shoppe");
-            var toEmail = new MailAddress(emailID);
-            var fromEmailPassword = "testingdelta";
-            string subject = "Your account is successfully created!";
-
-            string body = "<br/><br/>We are excited to tell you that your  account is" +
-                " successfully created. Please click on the below link to verify your account" +
-                " <br/><br/><a href='" + link + "'>" + link + "</a> ";
-
-            var smtp = new SmtpClient
+            var ticket = new FormsAuthenticationTicket(email, rememberMe, rememberMe ? RememberMeMinutes : SessionMinutes);
+            var cookie = new HttpCookie(FormsAuthentication.FormsCookieName, FormsAuthentication.Encrypt(ticket))
             {
-                Host = "smtp.gmail.com",
-                Port = 587,
-                EnableSsl = true,
-                DeliveryMethod = SmtpDeliveryMethod.Network,
-                UseDefaultCredentials = false,
-                Credentials = new NetworkCredential(fromEmail.Address, fromEmailPassword)
+                HttpOnly = true,
+                Secure = Request.IsSecureConnection,
+                SameSite = SameSiteMode.Lax
             };
 
-            using (var message = new MailMessage(fromEmail, toEmail)
+            // Without an expiry date the browser forgets the login when it closes.
+            if (rememberMe)
             {
-                Subject = subject,
-                Body = body,
-                IsBodyHtml = true
-            })
-                smtp.Send(message);
+                cookie.Expires = ticket.Expiration;
+            }
+
+            Response.Cookies.Add(cookie);
         }
 
-
-
+        // A user read from the database has no ConfirmPassword, so the "passwords match" rule would always fail.
+        private void SaveWithoutPasswordCheck()
+        {
+            _db.Configuration.ValidateOnSaveEnabled = false;
+            _db.SaveChanges();
+        }
     }
 }
