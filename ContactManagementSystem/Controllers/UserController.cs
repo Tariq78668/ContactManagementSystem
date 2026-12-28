@@ -67,22 +67,27 @@ namespace ContactManagementSystem.Controllers
             return View();
         }
 
+        // Opening the link only shows a button. Mail scanners open links too, and they must not activate an account.
         [HttpGet]
         public ActionResult VerifyAccount(string id)
         {
-            Guid activationCode;
-            var user = Guid.TryParse(id, out activationCode)
-                ? _db.Users.FirstOrDefault(u => u.ActivationCode == activationCode)
-                : null;
+            var user = FindByActivationCode(id);
+            ViewBag.LinkIsValid = user != null;
+            ViewBag.Activated = user != null && user.IsEmailVerified;
+            return View();
+        }
 
+        [HttpPost, ActionName("VerifyAccount")]
+        [ValidateAntiForgeryToken]
+        public ActionResult ActivateAccount(string id)
+        {
+            var user = FindByActivationCode(id);
             if (user != null && !user.IsEmailVerified)
             {
                 user.IsEmailVerified = true;
                 SaveWithoutPasswordCheck();
             }
-
-            ViewBag.Verified = user != null;
-            return View();
+            return RedirectToAction("VerifyAccount", new { id });
         }
 
         [HttpGet]
@@ -142,6 +147,14 @@ namespace ContactManagementSystem.Controllers
             }
 
             base.Dispose(disposing);
+        }
+
+        private User FindByActivationCode(string id)
+        {
+            Guid activationCode;
+            return Guid.TryParse(id, out activationCode)
+                ? _db.Users.FirstOrDefault(u => u.ActivationCode == activationCode)
+                : null;
         }
 
         private void SignIn(string email, bool rememberMe)

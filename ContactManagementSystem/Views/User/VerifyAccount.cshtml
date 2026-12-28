@@ -2,12 +2,22 @@
     ViewBag.Title = "Verify Account";
 }
 
-@if (ViewBag.Verified)
+@if (ViewBag.Activated)
 {
     <h2>Account Activated</h2>
     <div class="alert alert-success">
         <strong>Success!</strong> Your account has been activated. You can now @Html.ActionLink("log in", "Login", "User").
     </div>
+}
+else if (ViewBag.LinkIsValid)
+{
+    <h2>Activate Your Account</h2>
+    <p>Press the button to confirm your email address.</p>
+    using (Html.BeginForm())
+    {
+        @Html.AntiForgeryToken()
+        <input type="submit" value="Activate my account" class="btn btn-default" />
+    }
 }
 else
 {
