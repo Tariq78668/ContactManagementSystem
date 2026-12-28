@@ -7,14 +7,11 @@
 <h2>User Registration</h2>
 
 
-@if (ViewBag.Status != null && Convert.ToBoolean(ViewBag.Status))
+@if (ViewBag.RegisteredEmail != null)
 {
-    if (ViewBag.Message != null)
-    {
-        <div class="alert alert-success">
-            <strong>Success!</strong>@ViewBag.Message
-        </div>
-    }
+    <div class="alert alert-success">
+        <strong>Success!</strong> Your account has been created. We sent an activation link to @ViewBag.RegisteredEmail.
+    </div>
 }
 else
 {
@@ -44,7 +41,6 @@ else
                 <div class="col-md-10">
                     @Html.EditorFor(model => model.EmailID, new { htmlAttributes = new { @class = "form-control" } })
                     @Html.ValidationMessageFor(model => model.EmailID, "", new { @class = "text-danger" })
-                    @Html.ValidationMessage("EmailExist", new { @class = "text-danger" })
                 </div>
             </div>
             
@@ -68,12 +64,6 @@ else
                 </div>
             </div>
         </div>
-        if (ViewBag.Message != null)
-        {
-            <div class="alert alert-danger">
-                <strong>Error!</strong>@ViewBag.Message
-            </div>
-        }
     }
 }
 

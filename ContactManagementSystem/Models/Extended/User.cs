@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Web;
 using System.ComponentModel.DataAnnotations;
-
 
 namespace ContactManagementSystem.Models
 {
@@ -17,15 +12,18 @@ namespace ContactManagementSystem.Models
     {
         [Display(Name = "First Name")]
         [Required(AllowEmptyStrings = false, ErrorMessage = "First name required")]
+        [StringLength(50)]
         public string FirstName { get; set; }
 
         [Display(Name = "Last Name")]
         [Required(AllowEmptyStrings = false, ErrorMessage = "Last name required")]
+        [StringLength(50)]
         public string LastName { get; set; }
 
         [Display(Name = "Email ID")]
         [Required(AllowEmptyStrings = false, ErrorMessage = "Email ID required")]
-        [DataType(DataType.EmailAddress)]
+        [EmailAddress(ErrorMessage = "Enter a valid email address")]
+        [StringLength(50)]
         public string EmailID { get; set; }
 
 
@@ -38,6 +36,5 @@ namespace ContactManagementSystem.Models
         [DataType(DataType.Password)]
         [Compare("Password", ErrorMessage = "Confirm password and password do not match")]
         public string ConfirmPassword { get; set; }
-
     }
 }
