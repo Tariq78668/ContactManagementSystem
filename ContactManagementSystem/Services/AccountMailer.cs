@@ -24,7 +24,7 @@ namespace ContactManagementSystem.Services
                 message.Subject = "Your account is successfully created!";
                 message.IsBodyHtml = true;
                 message.Body = "<p>We are excited to tell you that your account is successfully created. " +
-                    "Please click on the link below to verify your account.</p>" +
+                    "Please open the link below and press the button to activate your account.</p>" +
                     "<p><a href=\"" + safeLink + "\">" + safeLink + "</a></p>";
                 client.Send(message);
             }
